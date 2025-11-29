@@ -1,0 +1,59 @@
+# -------------------------
+# PYTHON / FLASK
+# -------------------------
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+venv/
+env/
+.venv/
+
+# SQLite
+*.db
+*.sqlite
+*.sqlite3
+
+# Flask env
+.env
+*.env
+
+# Logs
+*.log
+logs/
+
+# Alembic migration versions
+migrations/versions/
+
+
+# -------------------------
+# FRONTEND / VUE
+# -------------------------
+node_modules/
+dist/
+build/
+.sakai/
+
+
+# -------------------------
+# SYSTEM FILES
+# -------------------------
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# -------------------------
+# SECURITY / BACKUP
+# -------------------------
+wordlist.txt
+attack_tool/
+backup/
+*.bak
+
+# -------------------------
+# IDS/IPS DATA
+# -------------------------
+attack_logs/
+debug/
