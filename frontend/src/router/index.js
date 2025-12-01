@@ -42,14 +42,9 @@ const router = createRouter({
 
                 // --- KELOMPOK NOTIFIKASI & SETTINGS ---
                 {
-                    path: '/notifications',
-                    name: 'notification-status',
-                    component: () => import('@/views/NotificationStatus.vue')
-                },
-                {
-                    path: '/settings',
-                    name: 'settings',
-                    component: () => import('@/views/Settings.vue')
+                    path: '/whatsapp',
+                    name: 'whatsapp',
+                    component: () => import('@/views/Whatsapp.vue')
                 },
                 
                 {

@@ -48,15 +48,10 @@ const model = ref([
         label: 'NOTIFIKASI & LOG',
         items: [
             { 
-                label: 'Telegram Notif Status', 
+                label: 'WhatsApp Gateway', 
                 icon: 'pi pi-fw pi-bell', 
-                to: '/notifications' 
+                to: '/whatsapp' 
             },
-            { 
-                label: 'Settings', 
-                icon: 'pi pi-fw pi-cog', 
-                to: '/settings' 
-            }
         ]
     }
 ]);

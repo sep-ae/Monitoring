@@ -1,0 +1,56 @@
+# =========================================
+# Node.js standard
+# =========================================
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+package-lock.json
+.env
+.DS_Store
+
+# =========================================
+# Baileys Auth Files
+# =========================================
+# Folder yang berisi kredensial WhatsApp
+auth/
+session.json
+session.data.json
+creds.json
+
+# =========================================
+# Logs
+# =========================================
+*.log
+logs/
+pino.log
+debug.log
+wa-log.txt
+
+# =========================================
+# Temporary / Cache
+# =========================================
+tmp/
+temp/
+.cache/
+*.tmp
+*.bak
+*.swp
+*.swo
+
+# =========================================
+# System / IDE
+# =========================================
+.vscode/
+.idea/
+*.iml
+*.sublime-project
+*.sublime-workspace
+
+# =========================================
+# PM2 / Screen
+# =========================================
+pm2.log
+pm2.pid
+pm2.dump

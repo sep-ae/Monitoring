@@ -1,153 +1,93 @@
-import ipaddress
 import re
 from datetime import datetime, timedelta
-
-from models import db, AttackLog
 from modules.connection import get_mikrotik_session
 
+# Regex sudah benar sesuai screenshot
 LOG_PATTERN = re.compile(
     r"login failure.*? from\s+(?P<ip>\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})",
     re.IGNORECASE
 )
 SUCCESS_KEYWORD = "logged in"
 
-
-def is_valid_ip(ip: str):
+def parse_time(date_str, time_str):
+    now = datetime.now()
+    year = now.year
     try:
-        ipaddress.ip_address(ip)
-        return True
-    except:
-        return False
-
-
-def parse_mikrotik_log_time(log_entry: dict, now: datetime) -> datetime:
-    try:
-        date_str = log_entry.get("date", "")
-        time_str = log_entry.get("time", "")
-        year = now.year
+        # Format Mikrotik: "nov/29 10:35:24"
         dt = datetime.strptime(f"{date_str} {time_str}/{year}", "%b/%d %H:%M:%S/%Y")
-
         if dt > now + timedelta(days=1):
-            dt = datetime.strptime(f"{date_str} {time_str}/{year - 1}", "%b/%d %H:%M:%S/%Y")
-
+            dt = dt.replace(year=year - 1)
         return dt
     except:
         return now
 
-
-def add_to_mikrotik_address_list(api, ip: str, list_name: str, comment: str):
-    try:
-        api.get_resource('/ip/firewall/address-list').add(
-            address=ip,
-            list=list_name,
-            comment=comment
-        )
-        return True
-    except:
-        return False
-
-
-def detect_bruteforce(router, window_minutes=5, threshold=5,
-                      block_list_name="BRUTEFORCE_BLOCKED"):
-
-    now = datetime.utcnow()
-    cutoff = now - timedelta(minutes=window_minutes)
-
+def detect_bruteforce(router, window_minutes=10, threshold=5):
     conn = get_mikrotik_session(
         router.host, router.username, router.password,
         router.port, router.use_ssl
     )
 
     if not conn:
-        return {"error": f"Gagal koneksi ke {router.host}"}
+        return {"error": f"Connection failed to {router.host}"}
 
     try:
         api = conn.get_api()
-        logs = api.get_resource('/log').get(topics='account,info')
+        
+        # --- PERBAIKAN DI SINI ---
+        # HAPUS filter topics='account,info' karena log error ssh masuknya ke 'system,critical'
+        # Kita ambil semua log buffer memory, nanti difilter pakai regex di bawah
+        logs = api.get_resource('/log').get() 
+        
     except Exception as e:
-        return {"error": f"Log error: {e}"}
+        return {"error": str(e)}
     finally:
-        try:
-            conn.disconnect()
-        except:
-            pass
+        conn.disconnect()
 
-    ip_map = {}
-    blocked_ips = []
+    ip_counts = {}
+    now = datetime.now()
+    cutoff = now - timedelta(minutes=window_minutes)
 
     for log in logs:
         msg = log.get("message", "")
-
+        
+        # Lewati log sukses
         if SUCCESS_KEYWORD in msg:
             continue
 
+        # Cek apakah pesan log cocok dengan pola "login failure... from IP"
         match = LOG_PATTERN.search(msg)
         if not match:
             continue
 
-        src_ip = match.group("ip")
-        if not is_valid_ip(src_ip):
+        ip = match.group("ip")
+        
+        # Validasi waktu log (Hanya ambil yg X menit terakhir)
+        log_dt = parse_time(log.get("date", ""), log.get("time", ""))
+        if log_dt < cutoff:
             continue
 
-        log_time = parse_mikrotik_log_time(log, now)
-        if log_time < cutoff:
-            continue
-
-        if src_ip not in ip_map:
-            ip_map[src_ip] = {
-                "count": 0,
-                "last_seen": log_time,
-                "sample_message": msg
+        # Hitung frekuensi serangan
+        if ip not in ip_counts:
+            ip_counts[ip] = {
+                "count": 0, 
+                "first_seen": log_dt, 
+                "last_seen": log_dt,
+                "msg": msg
             }
+        
+        ip_counts[ip]["count"] += 1
+        if log_dt > ip_counts[ip]["last_seen"]:
+            ip_counts[ip]["last_seen"] = log_dt
 
-        ip_map[src_ip]["count"] += 1
-        if log_time > ip_map[src_ip]["last_seen"]:
-            ip_map[src_ip]["last_seen"] = log_time
+    detected_threats = []
 
-    results = []
+    for ip, data in ip_counts.items():
+        if data["count"] >= threshold:
+            detected_threats.append({
+                "src_ip": ip,
+                "count": data["count"],
+                "last_seen": data["last_seen"],
+                "sample_message": data["msg"]
+            })
 
-    for ip, info in ip_map.items():
-        is_attack = info["count"] >= threshold
-
-        if is_attack:
-            api_conn = get_mikrotik_session(
-                router.host, router.username, router.password,
-                router.port, router.use_ssl
-            )
-            if api_conn:
-                api2 = api_conn.get_api()
-                if add_to_mikrotik_address_list(api2, ip, block_list_name,
-                                                f"Bruteforce {info['count']}"):
-                    blocked_ips.append(ip)
-
-                try:
-                    api_conn.disconnect()
-                except:
-                    pass
-
-            exists = AttackLog.query.filter(
-                AttackLog.router_id == router.id,
-                AttackLog.src_ip == ip,
-                AttackLog.attack_type == "bruteforce",
-                AttackLog.timestamp >= cutoff
-            ).first()
-
-            if not exists:
-                db.session.add(AttackLog(
-                    router_id=router.id,
-                    attack_type="bruteforce",
-                    src_ip=ip,
-                    detail=info["sample_message"],
-                    timestamp=info["last_seen"]
-                ))
-                db.session.commit()
-
-        results.append({
-            "src_ip": ip,
-            "count": info["count"],
-            "is_blocked": is_attack and ip in blocked_ips,
-            "last_seen": info["last_seen"].isoformat(),
-            "sample_message": info["sample_message"]
-        })
-
-    return results
+    return detected_threats

@@ -1,14 +1,41 @@
-# modules/security.py
 from models import db, AttackLog
 from modules.ids_bruteforce import detect_bruteforce
 from modules.ids_ddos import detect_ddos
 from modules.ips_blocker import block_ip
+from modules.wa_service import send_wa
+from datetime import datetime, timedelta
 
 BRUTE_FORCE_THRESHOLD = 5
-BRUTE_FORCE_WINDOW_MIN = 5
+AUTO_BLOCK = True
+NOTIF_COOLDOWN_MIN = 10   # Anti spam notif 10 menit
 
-AUTO_BLOCK_BRUTE = True
-AUTO_BLOCK_DDOS = True
+
+def recently_notified(router, ip, attack_type):
+    """Cek apakah dalam 10 menit terakhir sudah kirim notif WA untuk IP + attack."""
+    latest = AttackLog.query.filter_by(
+        router_id=router.id,
+        src_ip=ip,
+        attack_type=attack_type
+    ).order_by(AttackLog.timestamp.desc()).first()
+
+    if not latest:
+        return False
+
+    return latest.timestamp > datetime.utcnow() - timedelta(minutes=NOTIF_COOLDOWN_MIN)
+
+
+
+def save_log(router, ip, attack_type, detail, timestamp=None):
+    log = AttackLog(
+        router_id=router.id,
+        src_ip=ip,
+        attack_type=attack_type,
+        detail=detail,
+        timestamp=timestamp or datetime.utcnow()
+    )
+    db.session.add(log)
+    db.session.commit()
+
 
 
 def get_threats(router, auto_block=True):
@@ -18,76 +45,77 @@ def get_threats(router, auto_block=True):
         "actions": []
     }
 
-    actions = []
+    # ============================
+    # BRUTEFORCE
+    # ============================
+    bf_data = detect_bruteforce(router)
 
-    # 1) BRUTE FORCE
-    bf_result = detect_bruteforce(router)
-    if isinstance(bf_result, dict) and "error" in bf_result:
-        result["bruteforce_error"] = bf_result["error"]
-    else:
-        result["bruteforce"] = bf_result
+    if isinstance(bf_data, list):
+        result["bruteforce"] = bf_data
 
-    # 2) DDoS
-    dd_result = detect_ddos(router)
-    if isinstance(dd_result, dict) and "error" in dd_result:
-        result["ddos_error"] = dd_result["error"]
-    else:
-        result["ddos"] = dd_result
-
-    # 3) AUTO BLOCKING
-    if auto_block:
-
-        # Brute Force Threshold Blocking
-        for item in result["bruteforce"]:
+        for item in bf_data:
             ip = item["src_ip"]
-            count = int(item["count"])
+            count = item["count"]
+            last_seen = item.get("last_seen")
+            msg = item.get("sample_message", "")
 
-            if count >= BRUTE_FORCE_THRESHOLD and AUTO_BLOCK_BRUTE:
+            # Simpan log
+            save_log(router, ip, "bruteforce", msg, last_seen)
 
-                # block
-                r = block_ip(router, ip, reason=f"{count} failed logins")
+            # Skip notifikasi jika sudah dikirim sebelumnya
+            if not recently_notified(router, ip, "bruteforce"):
+                send_wa(
+                    router,
+                    f"🚨 *Bruteforce Detected*\n"
+                    f"Router: {router.name}\n"
+                    f"IP: {ip}\n"
+                    f"Percobaan login gagal: {count}x"
+                )
 
-                actions.append({
-                    "type": "block",
-                    "attack": "bruteforce",
-                    "ip": ip,
-                    "result": r
-                })
+            # Block jika melewati threshold
+            if auto_block and AUTO_BLOCK and count >= BRUTE_FORCE_THRESHOLD:
+                res = block_ip(router, ip, reason=f"Bruteforce {count}x")
+                result["actions"].append(res)
 
-                # mark DB logs
-                logs = AttackLog.query.filter(
-                    AttackLog.router_id == router.id,
-                    AttackLog.src_ip == ip,
-                    AttackLog.attack_type == "bruteforce"
-                ).all()
+                if res.get("ok"):
+                    send_wa(
+                        router,
+                        f"🛡️ *IP Blocked*\n"
+                        f"IP {ip} diblokir otomatis karena bruteforce {count}x"
+                    )
 
-                for lg in logs:
-                    lg.blocked = True
-                db.session.commit()
 
-        # DDoS auto block
-        for item in result["ddos"]:
-            ip = item["src_ip"]
+    # ============================
+    # DDoS
+    # ============================
+    dd_data = detect_ddos(router)
 
-            if AUTO_BLOCK_DDOS:
-                r = block_ip(router, ip, reason="ddos detected")
+    if isinstance(dd_data, list):
+        result["ddos"] = dd_data
 
-                actions.append({
-                    "type": "block",
-                    "attack": "ddos",
-                    "ip": ip,
-                    "result": r
-                })
+        for item in dd_data:
+            ip = item.get("src_ip")
 
-                logs = AttackLog.query.filter(
-                    AttackLog.router_id == router.id,
-                    AttackLog.src_ip == ip,
-                    AttackLog.attack_type == "ddos"
-                ).all()
+            save_log(router, ip, "ddos", "DDoS attack detected")
 
-                for lg in logs:
-                    lg.blocked = True
-                db.session.commit()
+            if not recently_notified(router, ip, "ddos"):
+                send_wa(
+                    router,
+                    f"⚠️ *DDoS Detected*\n"
+                    f"Router: {router.name}\n"
+                    f"IP: {ip}"
+                )
 
-    result["actions"] = actions
+            # block otomatis
+            if ip and auto_block and AUTO_BLOCK:
+                res = block_ip(router, ip, reason="DDoS Detected")
+                result["actions"].append(res)
+
+                if res.get("ok"):
+                    send_wa(
+                        router,
+                        f"🛡️ *IP Blocked*\n"
+                        f"IP {ip} diblokir otomatis karena serangan DDoS"
+                    )
+
     return result

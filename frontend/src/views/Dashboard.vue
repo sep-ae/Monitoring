@@ -1,8 +1,6 @@
 <script setup>
-import BestSellingWidget from '@/components/dashboard/BestSellingWidget.vue';
-import NotificationsWidget from '@/components/dashboard/NotificationsWidget.vue';
-import RecentSalesWidget from '@/components/dashboard/RecentSalesWidget.vue';
-import RevenueStreamWidget from '@/components/dashboard/RevenueStreamWidget.vue';
+import LatestAttack from '@/components/dashboard/LatestAttack.vue';
+import LatestBlockedIP from '@/components/dashboard/LatestBlockedIP.vue';
 import StatsWidget from '@/components/dashboard/StatsWidget.vue';
 </script>
 
@@ -11,12 +9,11 @@ import StatsWidget from '@/components/dashboard/StatsWidget.vue';
         <StatsWidget />
 
         <div class="col-span-12 xl:col-span-6">
-            <RecentSalesWidget />
-            <BestSellingWidget />
+            <LatestAttack />
         </div>
+
         <div class="col-span-12 xl:col-span-6">
-            <RevenueStreamWidget />
-            <NotificationsWidget />
+            <LatestBlockedIP />
         </div>
     </div>
 </template>
